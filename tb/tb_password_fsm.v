@@ -189,7 +189,7 @@ module tb_password_fsm;
         // ---------------------------------------------------------------------
         // Test 0: Synchronous reset state & is_match gating in IDLE
         // ---------------------------------------------------------------------
-        apply_reset();
+        apply_reset;
         check_cond((state == IDLE) && (fail_cnt == 2'd0) && (rem_sec == 7'd0) &&
                    (input_pwd == 8'h00) && (stored_pwd == 8'h00) && (alert_blink == 1'b0),
                    "T0: Reset initializes IDLE, fail_cnt=0, rem_sec=0, pwd=00");
@@ -341,7 +341,7 @@ module tb_password_fsm;
         enter_password(8'h66); @(posedge clk); #1;
         check_cond(state == LOCKOUT, "T4a: Re-entered LOCKOUT for reset test");
 
-        apply_reset();
+        apply_reset;
         check_cond((state == IDLE) && (fail_cnt == 2'd0) &&
                    (rem_sec == 7'd0) && (alert_blink == 1'b0),
                    "T4b: Synchronous reset immediately recovers from LOCKOUT to IDLE");
