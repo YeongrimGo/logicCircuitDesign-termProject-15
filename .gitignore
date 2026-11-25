@@ -1,0 +1,26 @@
+# Reference & local documentation (not tracked in source repo)
+example_project/
+*.pdf
+*.CSV
+*.csv
+*.md
+
+# Vivado / XSim generated artifacts
+.Xil/
+*.runs/
+*.cache/
+*.sim/
+*.hw/
+*.ip_user_files/
+*.srcs/
+xsim.dir/
+*.jou
+*.log
+*.str
+*.dcp
+*.bit
+*.ltx
+*.pb
+*.wdb
+webtalk*
+vivado*
