@@ -1,35 +1,70 @@
 `timescale 1ns / 1ps
 
+// =============================================================================
+// Module: display_control
+// Description:
+//   Drives all output peripherals on HBE-Combo II-DLD:
+//     1) 8 Basic LEDs (Active-High):
+//          led[0]   = OPEN
+//          led[1]   = LOCKOUT warning blink (2 Hz)
+//          led[2]   = Password change mode (DIP_SW1 / CHG_NEW / CHG_DONE)
+//          led[3]   = Debug mode active (DIP_SW2)
+//          led[6:4] = state[2:0]
+//          led[7]   = 1 Hz heartbeat
+//     2) 8-Array 7-Segment (Active-High data, Active-Low S0..S7 common):
+//          IDLE / INPUT / VERIFY / CHG_NEW : entered digits left-to-right (e.g. 12--)
+//          OPEN                            : O P E n _ _ <tens><ones>
+//          ERROR / ERR_WAIT                : E r r _ _ _ F <fail>
+//          LOCKOUT                         : b L O C _ _ <tens><ones>
+//          CHG_DONE                        : d o n E _ _ _ _
+//     3) 16x2 Text LCD (via text_lcd_ctrl)
+//     4) Servo Motor PWM (via servo_pwm)
+// =============================================================================
 module display_control #(
-    parameter integer SCAN_DIV_CYCLES   = 1_000,  // 1 ms/digit at 1 MHz (125 Hz full 8-digit scan)
-    parameter [0:0]   SEG_ACTIVE_LOW    = 1'b0,   // Combo II-DLD: Active-High segment data (1=ON)
-    parameter [0:0]   DIGIT_ACTIVE_LOW  = 1'b1,   // Combo II-DLD: Active-Low 8-Array common (0=select)
-    parameter [0:0]   DIGIT_ORDER_REV   = 1'b0,   // S0=rightmost(D0) .. S7=leftmost(D7)
-    parameter integer PWM_PERIOD_CYCLES = 20_000, // 20 ms (50 Hz) at 1 MHz
-    parameter integer PWM_CLOSE_CYCLES  = 700,    // 0.7 ms (0 deg, HiTEC HS-322HD)
-    parameter integer PWM_OPEN_CYCLES   = 1_500   // 1.5 ms (90 deg, HiTEC HS-322HD)
+    parameter integer SCAN_DIV_CYCLES       = 1_000,  // 1 ms/digit at 1 MHz (125 Hz)
+    parameter [0:0]   SEG_ACTIVE_LOW        = 1'b0,   // Combo II-DLD: Active-High data
+    parameter [0:0]   DIGIT_ACTIVE_LOW      = 1'b1,   // Combo II-DLD: Active-Low common
+    parameter [0:0]   DIGIT_ORDER_REV       = 1'b0,   // S0=rightmost(D0) .. S7=leftmost(D7)
+    parameter integer PWM_PERIOD_CYCLES     = 20_000, // 20 ms (50 Hz) at 1 MHz
+    parameter integer PWM_CLOSE_CYCLES      = 700,    // 0.7 ms (0 deg, HiTEC HS-322HD)
+    parameter integer PWM_OPEN_CYCLES       = 1_500,  // 1.5 ms (90 deg, HiTEC HS-322HD)
+    parameter integer LCD_POWER_WAIT_CYCLES = 20_000, // 20 ms at 1 MHz
+    parameter integer LCD_LONG_WAIT_CYCLES  = 5_000,  // 5 ms at 1 MHz
+    parameter integer LCD_STEP_WAIT_CYCLES  = 200,    // 200 us at 1 MHz
+    parameter integer LCD_E_HALF_CYCLES     = 2       // 2 us at 1 MHz
 ) (
-    input  wire       clk,
-    input  wire       sys_rst,
-    input  wire [2:0] state,
-    input  wire [1:0] fail_cnt,
-    input  wire [6:0] rem_sec,
-    input  wire       alert_blink,
-    input  wire       heartbeat,
-    output reg  [7:0] led,
-    output wire [7:0] seg_data, // [0]=A, [1]=B, [2]=C, [3]=D, [4]=E, [5]=F, [6]=G, [7]=DP
-    output wire [7:0] seg_sel,  // [0]=S0 .. [7]=S7
-    output wire       servo_pwm
+    input  wire        clk,
+    input  wire        sys_rst,
+    input  wire [3:0]  state,
+    input  wire        mode_chg_sync,
+    input  wire        debug_sync,
+    input  wire [15:0] input_pwd,
+    input  wire [2:0]  digit_cnt,
+    input  wire [15:0] stored_pwd,
+    input  wire [1:0]  fail_cnt,
+    input  wire [6:0]  rem_sec,
+    input  wire        alert_blink,
+    input  wire        heartbeat,
+    output reg  [7:0]  led,
+    output wire [7:0]  seg_data, // [0]=A, [1]=B, [2]=C, [3]=D, [4]=E, [5]=F, [6]=G, [7]=DP
+    output wire [7:0]  seg_sel,  // [0]=S0 .. [7]=S7
+    output wire        servo_pwm,
+    output wire        lcd_rs,
+    output wire        lcd_rw,
+    output wire        lcd_e,
+    output wire [7:0]  lcd_data
 );
 
     // FSM state encoding (must match safe_fsm.v)
-    localparam [2:0] STATE_IDLE    = 3'd0;
-    localparam [2:0] STATE_INPUT_1 = 3'd1;
-    localparam [2:0] STATE_INPUT_2 = 3'd2;
-    localparam [2:0] STATE_VERIFY  = 3'd3;
-    localparam [2:0] STATE_OPEN    = 3'd4;
-    localparam [2:0] STATE_ERROR   = 3'd5;
-    localparam [2:0] STATE_LOCKOUT = 3'd6;
+    localparam [3:0] STATE_IDLE     = 4'd0;
+    localparam [3:0] STATE_INPUT    = 4'd1;
+    localparam [3:0] STATE_VERIFY   = 4'd2;
+    localparam [3:0] STATE_OPEN     = 4'd3;
+    localparam [3:0] STATE_ERROR    = 4'd4;
+    localparam [3:0] STATE_ERR_WAIT = 4'd5;
+    localparam [3:0] STATE_LOCKOUT  = 4'd6;
+    localparam [3:0] STATE_CHG_NEW  = 4'd7;
+    localparam [3:0] STATE_CHG_DONE = 4'd8;
 
     // Internal character codes for 7-Segment decoder
     localparam [4:0] CH_0     = 5'd0;
@@ -45,14 +80,16 @@ module display_control #(
     localparam [4:0] CH_L     = 5'd10;
     localparam [4:0] CH_O     = 5'd11;
     localparam [4:0] CH_C     = 5'd12;
-    localparam [4:0] CH_I     = 5'd13;
-    localparam [4:0] CH_n     = 5'd14;
-    localparam [4:0] CH_P     = 5'd15;
-    localparam [4:0] CH_E     = 5'd16;
-    localparam [4:0] CH_r     = 5'd17;
-    localparam [4:0] CH_b     = 5'd18;
-    localparam [4:0] CH_F     = 5'd19;
-    localparam [4:0] CH_BLANK = 5'd20;
+    localparam [4:0] CH_n     = 5'd13;
+    localparam [4:0] CH_P     = 5'd14;
+    localparam [4:0] CH_E     = 5'd15;
+    localparam [4:0] CH_r     = 5'd16;
+    localparam [4:0] CH_b     = 5'd17;
+    localparam [4:0] CH_F     = 5'd18;
+    localparam [4:0] CH_d     = 5'd19;
+    localparam [4:0] CH_o     = 5'd20;
+    localparam [4:0] CH_DASH  = 5'd21;
+    localparam [4:0] CH_BLANK = 5'd22;
 
     localparam [31:0] SCAN_LIMIT = (SCAN_DIV_CYCLES > 1) ? (SCAN_DIV_CYCLES - 1) : 32'd0;
 
@@ -77,9 +114,9 @@ module display_control #(
         led      = 8'h00;
         led[0]   = (state == STATE_OPEN);
         led[1]   = (state == STATE_LOCKOUT) && alert_blink;
-        led[2]   = (state == STATE_INPUT_1);
-        led[3]   = (state == STATE_IDLE);
-        led[6:4] = state;
+        led[2]   = mode_chg_sync || (state == STATE_CHG_NEW) || (state == STATE_CHG_DONE);
+        led[3]   = debug_sync;
+        led[6:4] = state[2:0];
         led[7]   = heartbeat;
     end
 
@@ -141,34 +178,15 @@ module display_control #(
         d0 = CH_BLANK;
 
         case (state)
-            STATE_IDLE: begin
-                // L O C _ _ _ F <fail>
-                d7 = CH_L;
-                d6 = CH_O;
-                d5 = CH_C;
-                d1 = CH_F;
-                d0 = {3'b000, fail_cnt};
-            end
-
-            STATE_INPUT_1: begin
-                // I n P 1 _ _ F <fail>
-                d7 = CH_I;
-                d6 = CH_n;
-                d5 = CH_P;
-                d4 = CH_1;
-                d1 = CH_F;
-                d0 = {3'b000, fail_cnt};
-            end
-
-            STATE_INPUT_2,
-            STATE_VERIFY: begin
-                // I n P 2 _ _ F <fail>
-                d7 = CH_I;
-                d6 = CH_n;
-                d5 = CH_P;
-                d4 = CH_2;
-                d1 = CH_F;
-                d0 = {3'b000, fail_cnt};
+            STATE_IDLE,
+            STATE_INPUT,
+            STATE_VERIFY,
+            STATE_CHG_NEW: begin
+                // Entered password digits left-to-right on D7..D4 (unentered = '-')
+                d7 = (digit_cnt >= 3'd1) ? {1'b0, input_pwd[15:12]} : CH_DASH;
+                d6 = (digit_cnt >= 3'd2) ? {1'b0, input_pwd[11:8]}  : CH_DASH;
+                d5 = (digit_cnt >= 3'd3) ? {1'b0, input_pwd[7:4]}   : CH_DASH;
+                d4 = (digit_cnt >= 3'd4) ? {1'b0, input_pwd[3:0]}   : CH_DASH;
             end
 
             STATE_OPEN: begin
@@ -181,7 +199,8 @@ module display_control #(
                 d0 = {1'b0, ones};
             end
 
-            STATE_ERROR: begin
+            STATE_ERROR,
+            STATE_ERR_WAIT: begin
                 // E r r _ _ _ F <fail>
                 d7 = CH_E;
                 d6 = CH_r;
@@ -200,15 +219,19 @@ module display_control #(
                 d0 = {1'b0, ones};
             end
 
+            STATE_CHG_DONE: begin
+                // d o n E _ _ _ _
+                d7 = CH_d;
+                d6 = CH_o;
+                d5 = CH_n;
+                d4 = CH_E;
+            end
+
             default: begin
-                d7 = CH_BLANK;
-                d6 = CH_BLANK;
-                d5 = CH_BLANK;
-                d4 = CH_BLANK;
-                d3 = CH_BLANK;
-                d2 = CH_BLANK;
-                d1 = CH_BLANK;
-                d0 = CH_BLANK;
+                d7 = CH_DASH;
+                d6 = CH_DASH;
+                d5 = CH_DASH;
+                d4 = CH_DASH;
             end
         endcase
     end
@@ -260,13 +283,15 @@ module display_control #(
             CH_L:     seg_raw = 8'b0011_1000; // D,E,F
             CH_O:     seg_raw = 8'b0011_1111; // A,B,C,D,E,F
             CH_C:     seg_raw = 8'b0011_1001; // A,D,E,F
-            CH_I:     seg_raw = 8'b0011_0000; // E,F
             CH_n:     seg_raw = 8'b0101_0100; // C,E,G
             CH_P:     seg_raw = 8'b0111_0011; // A,B,E,F,G
             CH_E:     seg_raw = 8'b0111_1001; // A,D,E,F,G
             CH_r:     seg_raw = 8'b0101_0000; // E,G
             CH_b:     seg_raw = 8'b0111_1100; // C,D,E,F,G
             CH_F:     seg_raw = 8'b0111_0001; // A,E,F,G
+            CH_d:     seg_raw = 8'b0101_1110; // B,C,D,E,G
+            CH_o:     seg_raw = 8'b0101_1100; // C,D,E,G
+            CH_DASH:  seg_raw = 8'b0100_0000; // G
             CH_BLANK: seg_raw = 8'b0000_0000; // All OFF
             default:  seg_raw = 8'b0000_0000;
         endcase
@@ -279,19 +304,43 @@ module display_control #(
     assign seg_sel      = DIGIT_ACTIVE_LOW ? ~digit_onehot : digit_onehot;
 
     // -------------------------------------------------------------------------
-    // 5. Servo Motor PWM sub-module (open_en = 1 only in OPEN state)
+    // 5. Servo Motor PWM sub-module (open_en = 1 strictly in STATE_OPEN)
     // -------------------------------------------------------------------------
     assign open_en = (state == STATE_OPEN);
 
     servo_pwm #(
-        .PWM_PERIOD_CYCLES(PWM_PERIOD_CYCLES),
-        .PWM_CLOSE_CYCLES (PWM_CLOSE_CYCLES),
-        .PWM_OPEN_CYCLES  (PWM_OPEN_CYCLES)
+        .PWM_PERIOD_CYCLES (PWM_PERIOD_CYCLES),
+        .PWM_CLOSE_CYCLES  (PWM_CLOSE_CYCLES),
+        .PWM_OPEN_CYCLES   (PWM_OPEN_CYCLES)
     ) u_servo_pwm (
-        .clk    (clk),
-        .sys_rst(sys_rst),
-        .open_en(open_en),
-        .pwm_out(servo_pwm)
+        .clk     (clk),
+        .sys_rst (sys_rst),
+        .open_en (open_en),
+        .pwm_out (servo_pwm)
+    );
+
+    // -------------------------------------------------------------------------
+    // 6. 16x2 Character Text LCD controller
+    // -------------------------------------------------------------------------
+    text_lcd_ctrl #(
+        .LCD_POWER_WAIT_CYCLES (LCD_POWER_WAIT_CYCLES),
+        .LCD_LONG_WAIT_CYCLES  (LCD_LONG_WAIT_CYCLES),
+        .LCD_STEP_WAIT_CYCLES  (LCD_STEP_WAIT_CYCLES),
+        .LCD_E_HALF_CYCLES     (LCD_E_HALF_CYCLES)
+    ) u_text_lcd_ctrl (
+        .clk           (clk),
+        .sys_rst       (sys_rst),
+        .state         (state),
+        .mode_chg_sync (mode_chg_sync),
+        .debug_sync    (debug_sync),
+        .stored_pwd    (stored_pwd),
+        .fail_cnt      (fail_cnt),
+        .rem_tens      (tens),
+        .rem_ones      (ones),
+        .lcd_rs        (lcd_rs),
+        .lcd_rw        (lcd_rw),
+        .lcd_e         (lcd_e),
+        .lcd_data      (lcd_data)
     );
 
 endmodule
