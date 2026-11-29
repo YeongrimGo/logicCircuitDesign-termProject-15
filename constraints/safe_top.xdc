@@ -1,43 +1,81 @@
 ## ============================================================================
-## safe_top.xdc — FPGA-Based Enhanced-Security Electronic Safe (Team 15)
+## safe_top.xdc — FPGA Electronic Safe (Keypad + 16x2 Text LCD, Team 15)
 ## Target Board : HBE-Combo II-DLD-Base + Xilinx Spartan-7 Module
 ## Target FPGA  : xc7s75fgga484-1 (Vivado v2020.1)
 ## Reference    : 0_Xilinx S7 Pin Map.CSV & BOARD_MODULES_GUIDE.md
+##
+## Hardware Switch Setup Checklist before Programming:
+##   1) CLOCK SELECT SWITCH -> 1 MHz (matches safe_top CLK_FREQ_HZ = 1_000_000)
+##   2) KEYPAD / PUSH toggle switch -> OFF (PUSH SWITCH mode for KEY01..KEY12)
+##   3) DIP_SW8 (U4) -> OFF (0) for normal operation, ON (1) for system reset
 ## ============================================================================
 
 ## ----------------------------------------------------------------------------
 ## 1. System Clock (FPGA_CLK1 = B6, Bank 36 MRCC)
-##    Set board CLOCK SELECT SWITCH to 1 MHz to match safe_top CLK_FREQ_HZ=1_000_000.
-##    (If using 50 MHz instead, update CLK_FREQ_HZ=50_000_000 and -period 20.000)
+##    1 MHz -> period 1000.000 ns
+##    (If using 50 MHz instead, set CLK_FREQ_HZ=50_000_000 and -period 20.000)
 ## ----------------------------------------------------------------------------
 set_property PACKAGE_PIN B6 [get_ports clk]
 set_property IOSTANDARD LVCMOS33 [get_ports clk]
 create_clock -period 1000.000 -name sys_clk [get_ports clk]
 
 ## ----------------------------------------------------------------------------
-## 2. Independent Push Buttons (Active-High; board toggle -> PUSH SWITCH / OFF)
-##    KEY01 (K4) = confirm_btn, KEY02 (N8) = rst_btn (not shared with KEY PAD)
+## 2. DIP Switches (Active-High: ON=1)
+##    DIP_SW1 (Y1) = mode_chg_sw (0: verify, 1: 2-step password change)
+##    DIP_SW2 (W3) = debug_sw    (1: show stored password on Text LCD line 2)
+##    DIP_SW8 (U4) = rst_sw      (1: Active-High system reset)
 ## ----------------------------------------------------------------------------
-set_property PACKAGE_PIN K4 [get_ports confirm_btn]
-set_property IOSTANDARD LVCMOS33 [get_ports confirm_btn]
+set_property PACKAGE_PIN Y1 [get_ports mode_chg_sw]
+set_property IOSTANDARD LVCMOS33 [get_ports mode_chg_sw]
 
-set_property PACKAGE_PIN N8 [get_ports rst_btn]
-set_property IOSTANDARD LVCMOS33 [get_ports rst_btn]
+set_property PACKAGE_PIN W3 [get_ports debug_sw]
+set_property IOSTANDARD LVCMOS33 [get_ports debug_sw]
+
+set_property PACKAGE_PIN U4 [get_ports rst_sw]
+set_property IOSTANDARD LVCMOS33 [get_ports rst_sw]
 
 ## ----------------------------------------------------------------------------
-## 3. 4-Bit DIP Switches (Active-High: ON=1, DIP_SW1..DIP_SW4)
+## 3. 12 Push Buttons (Active-High; board toggle MUST be OFF = PUSH SWITCH)
+##    KEY01..KEY09 -> digits 1..9
+##    KEY10 (L7)   -> '*' (Confirm / Enter)
+##    KEY11 (L1)   -> digit 0
+##    KEY12 (K6)   -> '#' (1-digit Backspace)
 ## ----------------------------------------------------------------------------
-set_property PACKAGE_PIN Y1 [get_ports {sw[0]}]
-set_property IOSTANDARD LVCMOS33 [get_ports {sw[0]}]
+set_property PACKAGE_PIN K4 [get_ports {key_btn[0]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[0]}]
 
-set_property PACKAGE_PIN W3 [get_ports {sw[1]}]
-set_property IOSTANDARD LVCMOS33 [get_ports {sw[1]}]
+set_property PACKAGE_PIN N8 [get_ports {key_btn[1]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[1]}]
 
-set_property PACKAGE_PIN U2 [get_ports {sw[2]}]
-set_property IOSTANDARD LVCMOS33 [get_ports {sw[2]}]
+set_property PACKAGE_PIN N4 [get_ports {key_btn[2]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[2]}]
 
-set_property PACKAGE_PIN T1 [get_ports {sw[3]}]
-set_property IOSTANDARD LVCMOS33 [get_ports {sw[3]}]
+set_property PACKAGE_PIN N1 [get_ports {key_btn[3]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[3]}]
+
+set_property PACKAGE_PIN P6 [get_ports {key_btn[4]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[4]}]
+
+set_property PACKAGE_PIN N6 [get_ports {key_btn[5]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[5]}]
+
+set_property PACKAGE_PIN L5 [get_ports {key_btn[6]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[6]}]
+
+set_property PACKAGE_PIN J2 [get_ports {key_btn[7]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[7]}]
+
+set_property PACKAGE_PIN K2 [get_ports {key_btn[8]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[8]}]
+
+set_property PACKAGE_PIN L7 [get_ports {key_btn[9]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[9]}]
+
+set_property PACKAGE_PIN L1 [get_ports {key_btn[10]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[10]}]
+
+set_property PACKAGE_PIN K6 [get_ports {key_btn[11]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {key_btn[11]}]
 
 ## ----------------------------------------------------------------------------
 ## 4. Basic LEDs (Active-High: 1=ON, LED_D1..LED_D8)
@@ -124,13 +162,50 @@ set_property PACKAGE_PIN K5 [get_ports {seg_sel[7]}]
 set_property IOSTANDARD LVCMOS33 [get_ports {seg_sel[7]}]
 
 ## ----------------------------------------------------------------------------
-## 7. Servo Motor PWM (SERVO_CTRL = AA22, HiTEC HS-322HD: 50 Hz / 0.7~1.5 ms)
+## 7. 16x2 Character Text LCD (HD44780 8-Bit Write-Only Interface)
+##    TLCD_RS (G6), TLCD_RW (D6), TLCD_E (A6), TLCD_D0..D7 (A4..D1)
+## ----------------------------------------------------------------------------
+set_property PACKAGE_PIN G6 [get_ports lcd_rs]
+set_property IOSTANDARD LVCMOS33 [get_ports lcd_rs]
+
+set_property PACKAGE_PIN D6 [get_ports lcd_rw]
+set_property IOSTANDARD LVCMOS33 [get_ports lcd_rw]
+
+set_property PACKAGE_PIN A6 [get_ports lcd_e]
+set_property IOSTANDARD LVCMOS33 [get_ports lcd_e]
+
+set_property PACKAGE_PIN A4 [get_ports {lcd_data[0]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {lcd_data[0]}]
+
+set_property PACKAGE_PIN B2 [get_ports {lcd_data[1]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {lcd_data[1]}]
+
+set_property PACKAGE_PIN C3 [get_ports {lcd_data[2]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {lcd_data[2]}]
+
+set_property PACKAGE_PIN D4 [get_ports {lcd_data[3]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {lcd_data[3]}]
+
+set_property PACKAGE_PIN A2 [get_ports {lcd_data[4]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {lcd_data[4]}]
+
+set_property PACKAGE_PIN C5 [get_ports {lcd_data[5]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {lcd_data[5]}]
+
+set_property PACKAGE_PIN C1 [get_ports {lcd_data[6]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {lcd_data[6]}]
+
+set_property PACKAGE_PIN D1 [get_ports {lcd_data[7]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {lcd_data[7]}]
+
+## ----------------------------------------------------------------------------
+## 8. Servo Motor PWM (SERVO_CTRL = AA22, HiTEC HS-322HD: 50 Hz / 0.7~1.5 ms)
 ## ----------------------------------------------------------------------------
 set_property PACKAGE_PIN AA22 [get_ports servo_pwm]
 set_property IOSTANDARD LVCMOS33 [get_ports servo_pwm]
 
 ## ----------------------------------------------------------------------------
-## 8. Spartan-7 Configuration Bank Voltage Select (prevents DRC CFGBVS-1)
+## 9. Spartan-7 Configuration Bank Voltage Select (prevents DRC CFGBVS-1)
 ## ----------------------------------------------------------------------------
 set_property CFGBVS VCCO [current_design]
 set_property CONFIG_VOLTAGE 3.3 [current_design]
