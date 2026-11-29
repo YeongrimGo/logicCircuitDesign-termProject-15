@@ -12,7 +12,7 @@
 // =============================================================================
 module timer_counter #(
     parameter integer SEC_DIVIDER       = 1_000_000, // 1 s at 1 MHz
-    parameter [6:0]   OPEN_SEC          = 7'd5,      // 5 s unlock duration
+    parameter [6:0]   OPEN_SEC          = 7'd10,     // 10 s unlock duration
     parameter [6:0]   LOCKOUT_SEC       = 7'd15,     // 15 s lockout duration
     parameter [6:0]   MSG_SEC           = 7'd2,      // 2 s error / changed notice
     parameter integer BLINK_HALF_CYCLES = 250_000    // 2 Hz blink at 1 MHz

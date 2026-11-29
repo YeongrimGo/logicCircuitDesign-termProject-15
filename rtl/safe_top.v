@@ -21,7 +21,7 @@ module safe_top #(
     parameter integer CLK_FREQ_HZ           = 1_000_000,                       // Board CLOCK SELECT = 1 MHz
     parameter integer DEBOUNCE_CYCLES       = CLK_FREQ_HZ / 50,                // 20 ms button debounce
     parameter integer SEC_DIVIDER           = CLK_FREQ_HZ,                     // 1.0 s base tick
-    parameter [6:0]   OPEN_SEC              = 7'd5,                            // Auto-lock delay (seconds)
+    parameter [6:0]   OPEN_SEC              = 7'd10,                           // Auto-lock delay (seconds)
     parameter [6:0]   LOCKOUT_SEC           = 7'd15,                           // 3-fail lockout duration (seconds)
     parameter [6:0]   MSG_SEC               = 7'd2,                            // Wrong pwd / pwd changed notice (s)
     parameter integer BLINK_HALF_CYCLES     = CLK_FREQ_HZ / 4,                 // 2 Hz lockout warning blink
