@@ -6,7 +6,7 @@
 //   Top-level integration for the 4-digit keypad + 16x2 Text LCD Electronic
 //   Safe targeting HBE-Combo II-DLD + Xilinx Spartan-7 (xc7s75fgga484-1).
 //
-//   Hardware controls (52 pins total):
+//   Hardware controls (53 pins total):
 //     - clk         : FPGA_CLK1 (B6, default 1 MHz)
 //     - rst_sw      : DIP_SW8 (U4, Active-High system reset)
 //     - mode_chg_sw : DIP_SW1 (Y1, 0=verify mode, 1=2-step password change)
@@ -16,6 +16,7 @@
 //     - seg_data/sel: 8-Array 7-Segment (entered password & OPEN/LOCKOUT timer)
 //     - servo_pwm   : SERVO_CTRL (AA22, HiTEC HS-322HD)
 //     - lcd_*       : 16x2 Text LCD (TLCD_RS, TLCD_RW, TLCD_E, TLCD_D[7:0])
+//     - piezo       : PIEZO (Y21, passive buzzer melodies & key/warning tones)
 // =============================================================================
 module safe_top #(
     parameter integer CLK_FREQ_HZ           = 1_000_000,                       // Board CLOCK SELECT = 1 MHz
@@ -33,6 +34,8 @@ module safe_top #(
     parameter integer LCD_LONG_WAIT_CYCLES  = CLK_FREQ_HZ / 200,               // 5 ms init / clear wait
     parameter integer LCD_STEP_WAIT_CYCLES  = CLK_FREQ_HZ / 5_000,             // 200 us cmd / char wait
     parameter integer LCD_E_HALF_CYCLES     = (CLK_FREQ_HZ >= 500_000) ? (CLK_FREQ_HZ / 500_000) : 1,
+    parameter integer PIEZO_UNIT_CYCLES     = CLK_FREQ_HZ / 50,                // 20 ms melody base unit
+    parameter integer PIEZO_TONE_DIV        = 1,                               // 1 on board; >1 speeds up sim
     parameter [15:0]  INIT_PASSWORD         = 16'h0000,                        // Initial 4-digit BCD password (0000)
     parameter [0:0]   BTN_ACTIVE_LOW        = 1'b0,                            // Combo II-DLD: Active-High buttons
     parameter [0:0]   SW_ACTIVE_LOW         = 1'b0,                            // Combo II-DLD: Active-High DIP switches
@@ -52,8 +55,18 @@ module safe_top #(
     output wire        lcd_rs,
     output wire        lcd_rw,
     output wire        lcd_e,
-    output wire [7:0]  lcd_data
+    output wire [7:0]  lcd_data,
+    output wire        piezo
 );
+
+    // Derived PIEZO half-period limits (safe against overflow and clamped >= 1)
+    localparam integer P_TDIV    = (PIEZO_TONE_DIV >= 1) ? PIEZO_TONE_DIV : 1;
+    localparam integer P_HALF_C4 = (((CLK_FREQ_HZ / 1047) / P_TDIV) > 1) ? (((CLK_FREQ_HZ / 1047) / P_TDIV) - 1) : 1;
+    localparam integer P_HALF_E4 = (((CLK_FREQ_HZ / 1319) / P_TDIV) > 1) ? (((CLK_FREQ_HZ / 1319) / P_TDIV) - 1) : 1;
+    localparam integer P_HALF_F4 = (((CLK_FREQ_HZ / 1397) / P_TDIV) > 1) ? (((CLK_FREQ_HZ / 1397) / P_TDIV) - 1) : 1;
+    localparam integer P_HALF_G4 = (((CLK_FREQ_HZ / 1568) / P_TDIV) > 1) ? (((CLK_FREQ_HZ / 1568) / P_TDIV) - 1) : 1;
+    localparam integer P_HALF_A4 = (((CLK_FREQ_HZ / 1760) / P_TDIV) > 1) ? (((CLK_FREQ_HZ / 1760) / P_TDIV) - 1) : 1;
+    localparam integer P_HALF_C5 = (((CLK_FREQ_HZ / 2093) / P_TDIV) > 1) ? (((CLK_FREQ_HZ / 2093) / P_TDIV) - 1) : 1;
 
     // Internal interconnects
     wire        sys_rst;
@@ -190,7 +203,7 @@ module safe_top #(
     );
 
     // -------------------------------------------------------------------------
-    // 5. LED, 8-Array 7-Segment, 16x2 Text LCD, and Servo PWM driver
+    // 5. LED, 8-Array 7-Segment, 16x2 Text LCD, Servo PWM & PIEZO driver
     // -------------------------------------------------------------------------
     display_control #(
         .SCAN_DIV_CYCLES       (SCAN_DIV_CYCLES),
@@ -203,7 +216,14 @@ module safe_top #(
         .LCD_POWER_WAIT_CYCLES (LCD_POWER_WAIT_CYCLES),
         .LCD_LONG_WAIT_CYCLES  (LCD_LONG_WAIT_CYCLES),
         .LCD_STEP_WAIT_CYCLES  (LCD_STEP_WAIT_CYCLES),
-        .LCD_E_HALF_CYCLES     (LCD_E_HALF_CYCLES)
+        .LCD_E_HALF_CYCLES     (LCD_E_HALF_CYCLES),
+        .PIEZO_UNIT_CYCLES     (PIEZO_UNIT_CYCLES),
+        .PIEZO_HALF_C4         (P_HALF_C4),
+        .PIEZO_HALF_E4         (P_HALF_E4),
+        .PIEZO_HALF_F4         (P_HALF_F4),
+        .PIEZO_HALF_G4         (P_HALF_G4),
+        .PIEZO_HALF_A4         (P_HALF_A4),
+        .PIEZO_HALF_C5         (P_HALF_C5)
     ) u_display_control (
         .clk           (clk),
         .sys_rst       (sys_rst),
@@ -217,6 +237,8 @@ module safe_top #(
         .rem_sec       (rem_sec),
         .alert_blink   (alert_blink),
         .heartbeat     (heartbeat),
+        .push_digit    (push_digit),
+        .pop_digit     (pop_digit),
         .led           (led),
         .seg_data      (seg_data),
         .seg_sel       (seg_sel),
@@ -224,7 +246,8 @@ module safe_top #(
         .lcd_rs        (lcd_rs),
         .lcd_rw        (lcd_rw),
         .lcd_e         (lcd_e),
-        .lcd_data      (lcd_data)
+        .lcd_data      (lcd_data),
+        .piezo         (piezo)
     );
 
 endmodule

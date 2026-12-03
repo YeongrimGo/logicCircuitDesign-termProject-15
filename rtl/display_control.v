@@ -19,6 +19,7 @@
 //          CHG_DONE                        : d o n E _ _ _ _
 //     3) 16x2 Text LCD (via text_lcd_ctrl)
 //     4) Servo Motor PWM (via servo_pwm)
+//     5) Passive PIEZO melodies & sound effects (via piezo_ctrl)
 // =============================================================================
 module display_control #(
     parameter integer SCAN_DIV_CYCLES       = 1_000,  // 1 ms/digit at 1 MHz (125 Hz)
@@ -31,7 +32,14 @@ module display_control #(
     parameter integer LCD_POWER_WAIT_CYCLES = 20_000, // 20 ms at 1 MHz
     parameter integer LCD_LONG_WAIT_CYCLES  = 5_000,  // 5 ms at 1 MHz
     parameter integer LCD_STEP_WAIT_CYCLES  = 200,    // 200 us at 1 MHz
-    parameter integer LCD_E_HALF_CYCLES     = 2       // 2 us at 1 MHz
+    parameter integer LCD_E_HALF_CYCLES     = 2,      // 2 us at 1 MHz
+    parameter integer PIEZO_UNIT_CYCLES     = 20_000, // 20 ms melody base unit at 1 MHz
+    parameter integer PIEZO_HALF_C4         = 954,    // 523.56 Hz at 1 MHz
+    parameter integer PIEZO_HALF_E4         = 757,    // 659.63 Hz at 1 MHz
+    parameter integer PIEZO_HALF_F4         = 714,    // 699.30 Hz at 1 MHz
+    parameter integer PIEZO_HALF_G4         = 636,    // 784.93 Hz at 1 MHz
+    parameter integer PIEZO_HALF_A4         = 567,    // 880.28 Hz at 1 MHz
+    parameter integer PIEZO_HALF_C5         = 476     // 1048.22 Hz at 1 MHz
 ) (
     input  wire        clk,
     input  wire        sys_rst,
@@ -45,6 +53,8 @@ module display_control #(
     input  wire [6:0]  rem_sec,
     input  wire        alert_blink,
     input  wire        heartbeat,
+    input  wire        push_digit,
+    input  wire        pop_digit,
     output reg  [7:0]  led,
     output wire [7:0]  seg_data, // [0]=A, [1]=B, [2]=C, [3]=D, [4]=E, [5]=F, [6]=G, [7]=DP
     output wire [7:0]  seg_sel,  // [0]=S0 .. [7]=S7
@@ -52,7 +62,8 @@ module display_control #(
     output wire        lcd_rs,
     output wire        lcd_rw,
     output wire        lcd_e,
-    output wire [7:0]  lcd_data
+    output wire [7:0]  lcd_data,
+    output wire        piezo
 );
 
     // FSM state encoding (must match safe_fsm.v)
@@ -341,6 +352,26 @@ module display_control #(
         .lcd_rw        (lcd_rw),
         .lcd_e         (lcd_e),
         .lcd_data      (lcd_data)
+    );
+
+    // -------------------------------------------------------------------------
+    // 7. Passive PIEZO melody & sound-effect controller
+    // -------------------------------------------------------------------------
+    piezo_ctrl #(
+        .PIEZO_UNIT_CYCLES (PIEZO_UNIT_CYCLES),
+        .HALF_C4           (PIEZO_HALF_C4),
+        .HALF_E4           (PIEZO_HALF_E4),
+        .HALF_F4           (PIEZO_HALF_F4),
+        .HALF_G4           (PIEZO_HALF_G4),
+        .HALF_A4           (PIEZO_HALF_A4),
+        .HALF_C5           (PIEZO_HALF_C5)
+    ) u_piezo_ctrl (
+        .clk        (clk),
+        .sys_rst    (sys_rst),
+        .state      (state),
+        .push_digit (push_digit),
+        .pop_digit  (pop_digit),
+        .piezo      (piezo)
     );
 
 endmodule

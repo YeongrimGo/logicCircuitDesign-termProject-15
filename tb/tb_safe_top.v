@@ -3,8 +3,8 @@
 // =============================================================================
 // Testbench: tb_safe_top
 // Description:
-//   Phase 4 End-to-End System Integration Testbench for safe_top (52-pin
-//   keypad + 16x2 Text LCD + 8-Array 7-Segment + LED + Servo Electronic Safe).
+//   Phase 4 End-to-End System Integration Testbench for safe_top (53-pin
+//   keypad + 16x2 Text LCD + 8-Array 7-Segment + LED + Servo + PIEZO Safe).
 //
 //   Mandatory Verification Scenarios:
 //     S1: Keypad 4-digit entry + backspace + live 7-Seg display -> valid unlock
@@ -93,6 +93,7 @@ module tb_safe_top;
     wire        lcd_rw;
     wire        lcd_e;
     wire [7:0]  lcd_data;
+    wire        piezo;
 
     safe_top #(
         .CLK_FREQ_HZ           (1_000_000),
@@ -110,6 +111,8 @@ module tb_safe_top;
         .LCD_LONG_WAIT_CYCLES  (2),
         .LCD_STEP_WAIT_CYCLES  (1),
         .LCD_E_HALF_CYCLES     (1),
+        .PIEZO_UNIT_CYCLES     (10),
+        .PIEZO_TONE_DIV        (50),
         .INIT_PASSWORD         (16'h0000),
         .BTN_ACTIVE_LOW        (1'b0),
         .SW_ACTIVE_LOW         (1'b0),
@@ -129,7 +132,8 @@ module tb_safe_top;
         .lcd_rs      (lcd_rs),
         .lcd_rw      (lcd_rw),
         .lcd_e       (lcd_e),
-        .lcd_data    (lcd_data)
+        .lcd_data    (lcd_data),
+        .piezo       (piezo)
     );
 
     integer pass_cnt = 0;
@@ -220,6 +224,30 @@ module tb_safe_top;
                     lcd_cur_col = lcd_cur_col + 1;
                 end
             end
+        end
+    end
+
+    // -------------------------------------------------------------------------
+    // Passive PIEZO rising-edge monitor bucketed by active FSM state
+    // -------------------------------------------------------------------------
+    reg     prev_piezo_m        = 1'b0;
+    integer key_piezo_pulses    = 0;
+    integer open_piezo_pulses   = 0;
+    integer err_piezo_pulses    = 0;
+    integer lockout_piezo_pulses= 0;
+    integer chgdone_piezo_pulses= 0;
+
+    always @(posedge clk) begin
+        prev_piezo_m <= piezo;
+        if (!dut.sys_rst && (prev_piezo_m === 1'b0) && (piezo === 1'b1)) begin
+            case (dut.state)
+                STATE_INPUT, STATE_CHG_NEW: key_piezo_pulses     <= key_piezo_pulses + 1;
+                STATE_OPEN:                 open_piezo_pulses    <= open_piezo_pulses + 1;
+                STATE_ERR_WAIT:             err_piezo_pulses     <= err_piezo_pulses + 1;
+                STATE_LOCKOUT:              lockout_piezo_pulses <= lockout_piezo_pulses + 1;
+                STATE_CHG_DONE:             chgdone_piezo_pulses <= chgdone_piezo_pulses + 1;
+                default: ;
+            endcase
         end
     end
 
@@ -367,9 +395,11 @@ module tb_safe_top;
     endtask
 
     integer cyc;
-    reg saw_blink_hi;
-    reg saw_blink_lo;
-    reg lockout_disturbed;
+    integer prev_key_pulses;
+    integer err_pulses_1st;
+    reg     saw_blink_hi;
+    reg     saw_blink_lo;
+    reg     lockout_disturbed;
 
     initial begin
         $display("=== Phase 4 System Integration Testbench (tb_safe_top) Start ===");
@@ -396,14 +426,19 @@ module tb_safe_top;
         capture_all_digits;
         check_cond((dut.state === STATE_INPUT) && (dut.input_pwd === 16'h0900) &&
                    (cap_seg[7] === SEG_0) && (cap_seg[6] === SEG_9) &&
-                   (cap_seg[5] === SEG_DASH) && (cap_seg[4] === SEG_DASH),
-                   "S1.3: Pressing '0','9' displays 09--____ on 7-Seg");
+                   (cap_seg[5] === SEG_DASH) && (cap_seg[4] === SEG_DASH) &&
+                   (key_piezo_pulses >= 2),
+                   "S1.3: Pressing '0','9' displays 09--____ on 7-Seg and plays key ticks");
 
+        // Wait for previous digit tick to settle before verifying backspace tick non-vacuously
+        repeat (15) @(posedge clk); #1;
+        prev_key_pulses = key_piezo_pulses;
         press_hash;
         capture_all_digits;
         check_cond((dut.digit_cnt === 3'd1) &&
-                   (cap_seg[7] === SEG_0) && (cap_seg[6] === SEG_DASH),
-                   "S1.4: Backspace '#' removes '9' -> displays 0---____ on 7-Seg");
+                   (cap_seg[7] === SEG_0) && (cap_seg[6] === SEG_DASH) &&
+                   (key_piezo_pulses == (prev_key_pulses + 1)),
+                   "S1.4: Backspace '#' removes '9' -> displays 0---____ and plays backspace tick");
 
         press_digit(4'd0);
         press_digit(4'd0);
@@ -434,8 +469,9 @@ module tb_safe_top;
                    "S1.9: Text LCD displays 'SAFE OPEN!      ' while unlocked");
 
         wait_until_idle;
-        check_cond((dut.state === STATE_IDLE) && (led[0] === 1'b0),
-                   "S1.10: Auto-lock returns to IDLE with led[0]=0 after OPEN_SEC");
+        check_cond((dut.state === STATE_IDLE) && (led[0] === 1'b0) &&
+                   (open_piezo_pulses >= 10) && (piezo === 1'b0),
+                   "S1.10: Auto-lock returns to IDLE after OPEN_SEC; Melody 1 played and silenced");
 
         measure_servo_high;
         check_cond(measured_pwm == PWM_CLOSE,
@@ -457,6 +493,9 @@ module tb_safe_top;
         check_cond((lcd_line1 === "WRONG PASSWORD! ") && (lcd_line2 === "FAIL COUNT: 1/3 "),
                    "S2.3: ERR_WAIT LCD displays 'WRONG PASSWORD! ' / 'FAIL COUNT: 1/3 '");
         wait_until_idle;
+        err_pulses_1st = err_piezo_pulses;
+        check_cond((err_pulses_1st == 4) && (piezo === 1'b0),
+                   "S2.3p: 1st wrong pwd played exact 1-pass 4-beep PIEZO warning (4 pulses)");
 
         // 2nd wrong attempt
         enter_4digits_star(4'd2, 4'd2, 4'd2, 4'd2);
@@ -540,8 +579,9 @@ module tb_safe_top;
         check_cond((saw_blink_hi === 1'b1) && (saw_blink_lo === 1'b1),
                    "S3.2: Warning LED (led[1]) blinked high and low during LOCKOUT");
         check_cond((dut.state === STATE_IDLE) && (dut.fail_cnt === 2'd0) &&
-                   (dut.digit_cnt === 3'd0) && (led[1] === 1'b0),
-                   "S3.3: LOCKOUT expires cleanly to IDLE with fail_cnt=0 and led[1]=0");
+                   (dut.digit_cnt === 3'd0) && (led[1] === 1'b0) &&
+                   (lockout_piezo_pulses == (2 * err_pulses_1st)) && (piezo === 1'b0),
+                   "S3.3: LOCKOUT expires cleanly; PIEZO played exact 2x warning (8 pulses) with no key retrigger");
 
         // ---------------------------------------------------------------------
         // S4: 2-Step Password Change (DIP_SW1=1) & Debug Mode (DIP_SW2=1)
@@ -596,6 +636,8 @@ module tb_safe_top;
                    "S4.8: CHG_DONE LCD displays 'PWD CHANGED!    ' / 'NEW PWD: 1357   '");
 
         wait_until_idle;
+        check_cond((chgdone_piezo_pulses >= 10) && (piezo === 1'b0),
+                   "S4.8p: CHG_DONE played Melody 2 and returned cleanly to silence");
         @(negedge clk);
         mode_chg_sw = 1'b0;
         repeat (4) @(posedge clk);
@@ -633,10 +675,13 @@ module tb_safe_top;
         check_cond((dut.state === STATE_LOCKOUT) && (led[1] === 1'b1),
                    "S5.3: Active LOCKOUT reached with led[1]=1 before hardware reset");
 
+        // Advance into active LOCKOUT PIEZO beep before asserting hardware reset
+        repeat (12) @(posedge clk); #1;
         apply_hw_reset;
         check_cond((dut.state === STATE_IDLE) && (dut.fail_cnt === 2'd0) &&
-                   (dut.rem_sec === 7'd0) && (led[1] === 1'b0) && (dut.digit_cnt === 3'd0),
-                   "S5.4: Hardware reset from LOCKOUT cleanly clears state, fail_cnt, rem_sec, led[1]");
+                   (dut.rem_sec === 7'd0) && (led[1] === 1'b0) && (dut.digit_cnt === 3'd0) &&
+                   (piezo === 1'b0),
+                   "S5.4: Hardware reset from LOCKOUT cleanly clears state, fail_cnt, rem_sec, led[1], piezo");
 
         $display("=== Phase 4 System Summary: PASS=%0d, FAIL=%0d ===", pass_cnt, fail_tot);
         if (fail_tot == 0) begin

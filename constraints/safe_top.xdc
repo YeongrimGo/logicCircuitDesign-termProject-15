@@ -205,7 +205,13 @@ set_property PACKAGE_PIN AA22 [get_ports servo_pwm]
 set_property IOSTANDARD LVCMOS33 [get_ports servo_pwm]
 
 ## ----------------------------------------------------------------------------
-## 9. Spartan-7 Configuration Bank Voltage Select (prevents DRC CFGBVS-1)
+## 9. Passive PIEZO Buzzer (PIEZO = Y21, Bank 14, 50% duty square-wave drive)
+## ----------------------------------------------------------------------------
+set_property PACKAGE_PIN Y21 [get_ports piezo]
+set_property IOSTANDARD LVCMOS33 [get_ports piezo]
+
+## ----------------------------------------------------------------------------
+## 10. Spartan-7 Configuration Bank Voltage Select (prevents DRC CFGBVS-1)
 ## ----------------------------------------------------------------------------
 set_property CFGBVS VCCO [current_design]
 set_property CONFIG_VOLTAGE 3.3 [current_design]

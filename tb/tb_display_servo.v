@@ -16,6 +16,7 @@
 //         both normal (debug_sync=0) and debug (debug_sync=1) modes
 //     T4: Servo PWM close (7 ticks), open (15 ticks), and mid-frame glitch-free
 //         transition verification
+//     T5: Integrated PIEZO sound-effect checks (key tick, Melody 1, warning 1x vs 2x)
 // =============================================================================
 module tb_display_servo;
 
@@ -72,6 +73,8 @@ module tb_display_servo;
     reg [6:0]  rem_sec       = 7'd0;
     reg        alert_blink   = 1'b0;
     reg        heartbeat     = 1'b0;
+    reg        push_digit    = 1'b0;
+    reg        pop_digit     = 1'b0;
 
     wire [7:0] led;
     wire [7:0] seg_data;
@@ -81,6 +84,7 @@ module tb_display_servo;
     wire       lcd_rw;
     wire       lcd_e;
     wire [7:0] lcd_data;
+    wire       piezo;
 
     display_control #(
         .SCAN_DIV_CYCLES       (SCAN_DIV),
@@ -93,7 +97,14 @@ module tb_display_servo;
         .LCD_POWER_WAIT_CYCLES (4),
         .LCD_LONG_WAIT_CYCLES  (2),
         .LCD_STEP_WAIT_CYCLES  (1),
-        .LCD_E_HALF_CYCLES     (1)
+        .LCD_E_HALF_CYCLES     (1),
+        .PIEZO_UNIT_CYCLES     (10),
+        .PIEZO_HALF_C4         (18),
+        .PIEZO_HALF_E4         (14),
+        .PIEZO_HALF_F4         (13),
+        .PIEZO_HALF_G4         (11),
+        .PIEZO_HALF_A4         (10),
+        .PIEZO_HALF_C5         (8)
     ) dut (
         .clk           (clk),
         .sys_rst       (sys_rst),
@@ -107,6 +118,8 @@ module tb_display_servo;
         .rem_sec       (rem_sec),
         .alert_blink   (alert_blink),
         .heartbeat     (heartbeat),
+        .push_digit    (push_digit),
+        .pop_digit     (pop_digit),
         .led           (led),
         .seg_data      (seg_data),
         .seg_sel       (seg_sel),
@@ -114,7 +127,8 @@ module tb_display_servo;
         .lcd_rs        (lcd_rs),
         .lcd_rw        (lcd_rw),
         .lcd_e         (lcd_e),
-        .lcd_data      (lcd_data)
+        .lcd_data      (lcd_data),
+        .piezo         (piezo)
     );
 
     integer pass_cnt = 0;
@@ -277,6 +291,27 @@ module tb_display_servo;
     reg     prev_pwm;
     integer rising_edges;
     reg     glitch_seen;
+    reg     prev_piezo_s;
+    integer p_risings;
+    integer err_p_risings;
+    integer lock_p_risings;
+
+    task count_piezo_risings;
+        input integer n_clks;
+        integer k;
+        begin
+            p_risings    = 0;
+            prev_piezo_s = piezo;
+            for (k = 0; k < n_clks; k = k + 1) begin
+                if ((prev_piezo_s === 1'b0) && (piezo === 1'b1)) begin
+                    p_risings = p_risings + 1;
+                end
+                prev_piezo_s = piezo;
+                @(posedge clk);
+                #1;
+            end
+        end
+    endtask
 
     initial begin
         $display("=== Phase 3 Unit Testbench (tb_display_servo) Start ===");
@@ -514,6 +549,49 @@ module tb_display_servo;
         end
         check_cond((high_cnt == PWM_OPEN) && (rising_edges == 1),
                    "T4b: Open PWM exact 15 ticks on following frame");
+
+        // ---------------------------------------------------------------------
+        // T5: Integrated PIEZO sound-effect verification through display_control
+        // ---------------------------------------------------------------------
+        @(negedge clk);
+        state = STATE_IDLE;
+        repeat (2) @(posedge clk); #1;
+
+        // T5a: Key digit tick (push_digit -> 30 clks, C5)
+        @(negedge clk);
+        push_digit = 1'b1;
+        @(posedge clk); #1;
+        @(negedge clk);
+        push_digit = 1'b0;
+        count_piezo_risings(35);
+        check_cond((p_risings >= 1) && (piezo === 1'b0),
+                   "T5a: push_digit drives PIEZO key tick and returns to 0");
+
+        // T5b: Wrong-password warning (1 pass = 180 clks, 4x F4 -> 4 rising edges)
+        @(negedge clk);
+        state = STATE_ERR_WAIT;
+        @(posedge clk); #1;
+        count_piezo_risings(200);
+        err_p_risings = p_risings;
+        check_cond((err_p_risings == 4) && (piezo === 1'b0),
+                   "T5b: ERR_WAIT plays 1-pass 4x F4 warning (4 rising edges) then silences");
+
+        // T5c: Lockout warning (2 passes = 440 clks -> exact 2x = 8 rising edges)
+        @(negedge clk);
+        state = STATE_LOCKOUT;
+        @(posedge clk); #1;
+        count_piezo_risings(480);
+        lock_p_risings = p_risings;
+        check_cond((lock_p_risings == (2 * err_p_risings)) && (piezo === 1'b0),
+                   "T5c: LOCKOUT repeats exact same warning 2x (8 rising edges) then silences");
+
+        // T5d: Unlock Melody 1 (STATE_OPEN -> 300 clks -> >= 10 rising edges, then silent)
+        @(negedge clk);
+        state = STATE_OPEN;
+        @(posedge clk); #1;
+        count_piezo_risings(320);
+        check_cond((p_risings >= 10) && (piezo === 1'b0),
+                   "T5d: OPEN plays Melody 1 (>= 10 rising edges) and returns cleanly to silence");
 
         $display("=== Phase 3 Summary: PASS=%0d, FAIL=%0d ===", pass_cnt, fail_tot);
         if (fail_tot == 0) begin
