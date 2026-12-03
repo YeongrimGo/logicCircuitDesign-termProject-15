@@ -115,7 +115,7 @@ module tb_safe_top;
         .SW_ACTIVE_LOW         (1'b0),
         .SEG_ACTIVE_LOW        (1'b0),
         .DIGIT_ACTIVE_LOW      (1'b1),
-        .DIGIT_ORDER_REV       (1'b0)
+        .DIGIT_ORDER_REV       (1'b1)
     ) dut (
         .clk         (clk),
         .rst_sw      (rst_sw),
@@ -227,6 +227,7 @@ module tb_safe_top;
     // Reusable Tasks
     // -------------------------------------------------------------------------
     reg [7:0] cap_seg [0:7];
+    reg       sel_bad;
     integer   measured_pwm;
 
     task check_cond;
@@ -311,13 +312,18 @@ module tb_safe_top;
 
     task capture_all_digits;
         integer d;
+        reg [7:0] expected_sel;
         begin
+            sel_bad = 1'b0;
             #1;
-            while (seg_sel !== 8'b1111_1110) begin
+            // With DIGIT_ORDER_REV=1, digit_idx=0 (D0, rightmost) maps to phys_idx=7 (S7: 8'b0111_1111)
+            while (seg_sel !== 8'b0111_1111) begin
                 @(posedge clk);
                 #1;
             end
             for (d = 0; d < 8; d = d + 1) begin
+                expected_sel = ~(8'b0000_0001 << (7 - d));
+                if (seg_sel !== expected_sel) sel_bad = 1'b1;
                 cap_seg[d] = seg_data;
                 repeat (SCAN_DIV) @(posedge clk);
                 #1;
@@ -378,10 +384,11 @@ module tb_safe_top;
                    "S1.1: Initial IDLE LCD text exact and lcd_rw stays 0");
 
         capture_all_digits;
-        check_cond((cap_seg[7] === SEG_DASH) && (cap_seg[6] === SEG_DASH) &&
+        check_cond((sel_bad === 1'b0) &&
+                   (cap_seg[7] === SEG_DASH) && (cap_seg[6] === SEG_DASH) &&
                    (cap_seg[5] === SEG_DASH) && (cap_seg[4] === SEG_DASH) &&
                    (cap_seg[3] === SEG_BLANK) && (cap_seg[0] === SEG_BLANK),
-                   "S1.2: Initial IDLE 8-Array 7-Seg displays ----____");
+                   "S1.2: Initial IDLE 8-Array 7-Seg displays ----____ (S0=leftmost..S7=rightmost)");
 
         // Press '0', '9', verify '09--', backspace '#', verify '0---', finish '0','0','0'
         press_digit(4'd0);

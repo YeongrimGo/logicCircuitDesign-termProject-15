@@ -38,7 +38,7 @@ module safe_top #(
     parameter [0:0]   SW_ACTIVE_LOW         = 1'b0,                            // Combo II-DLD: Active-High DIP switches
     parameter [0:0]   SEG_ACTIVE_LOW        = 1'b0,                            // Combo II-DLD: Active-High seg data
     parameter [0:0]   DIGIT_ACTIVE_LOW      = 1'b1,                            // Combo II-DLD: Active-Low 8-Array S0..S7
-    parameter [0:0]   DIGIT_ORDER_REV       = 1'b0                             // S0=rightmost(D0) .. S7=leftmost(D7)
+    parameter [0:0]   DIGIT_ORDER_REV       = 1'b1                             // 1: S0=leftmost(D7) .. S7=rightmost(D0) on Combo II-DLD
 ) (
     input  wire        clk,
     input  wire        rst_sw,

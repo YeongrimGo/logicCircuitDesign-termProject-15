@@ -86,7 +86,7 @@ module tb_display_servo;
         .SCAN_DIV_CYCLES       (SCAN_DIV),
         .SEG_ACTIVE_LOW        (1'b0),
         .DIGIT_ACTIVE_LOW      (1'b1),
-        .DIGIT_ORDER_REV       (1'b0),
+        .DIGIT_ORDER_REV       (1'b1),
         .PWM_PERIOD_CYCLES     (PWM_PERIOD),
         .PWM_CLOSE_CYCLES      (PWM_CLOSE),
         .PWM_OPEN_CYCLES       (PWM_OPEN),
@@ -247,13 +247,13 @@ module tb_display_servo;
             sel_bad = 1'b0;
             // Allow combinational outputs driven at negedge clk to settle before sampling
             #1;
-            // Wait until scanner enters digit 0 (sample post-NBA with #1)
-            while (seg_sel !== 8'b1111_1110) begin
+            // With DIGIT_ORDER_REV=1, digit_idx=0 (D0, rightmost) maps to phys_idx=7 (S7: 8'b0111_1111)
+            while (seg_sel !== 8'b0111_1111) begin
                 @(posedge clk);
                 #1;
             end
             for (d = 0; d < 8; d = d + 1) begin
-                expected_sel = ~(8'b0000_0001 << d);
+                expected_sel = ~(8'b0000_0001 << (7 - d));
                 if (seg_sel !== expected_sel) sel_bad = 1'b1;
                 cap_seg[d] = seg_data;
                 repeat (SCAN_DIV) @(posedge clk);

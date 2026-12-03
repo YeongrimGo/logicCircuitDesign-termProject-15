@@ -24,7 +24,7 @@ module display_control #(
     parameter integer SCAN_DIV_CYCLES       = 1_000,  // 1 ms/digit at 1 MHz (125 Hz)
     parameter [0:0]   SEG_ACTIVE_LOW        = 1'b0,   // Combo II-DLD: Active-High data
     parameter [0:0]   DIGIT_ACTIVE_LOW      = 1'b1,   // Combo II-DLD: Active-Low common
-    parameter [0:0]   DIGIT_ORDER_REV       = 1'b0,   // S0=rightmost(D0) .. S7=leftmost(D7)
+    parameter [0:0]   DIGIT_ORDER_REV       = 1'b1,   // 1: S0=leftmost(D7) .. S7=rightmost(D0) on Combo II-DLD
     parameter integer PWM_PERIOD_CYCLES     = 20_000, // 20 ms (50 Hz) at 1 MHz
     parameter integer PWM_CLOSE_CYCLES      = 700,    // 0.7 ms (0 deg, HiTEC HS-322HD)
     parameter integer PWM_OPEN_CYCLES       = 1_500,  // 1.5 ms (90 deg, HiTEC HS-322HD)

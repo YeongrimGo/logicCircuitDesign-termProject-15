@@ -135,7 +135,7 @@ set_property IOSTANDARD LVCMOS33 [get_ports {seg_data[7]}]
 
 ## ----------------------------------------------------------------------------
 ## 6. 8-Array 7-Segment Digit Select (Active-Low: 0=Select, AR_SEG_S0..S7)
-##    Physical order: seg_sel[0]=S0 (rightmost) .. seg_sel[7]=S7 (leftmost)
+##    Physical order on Combo II-DLD: seg_sel[0]=S0 (leftmost) .. seg_sel[7]=S7 (rightmost)
 ## ----------------------------------------------------------------------------
 set_property PACKAGE_PIN H4 [get_ports {seg_sel[0]}]
 set_property IOSTANDARD LVCMOS33 [get_ports {seg_sel[0]}]
